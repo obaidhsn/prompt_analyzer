@@ -18,7 +18,7 @@ from .pricing import estimate_cost, register_price
 from .storage import shutdown_writer
 from .tracker import track
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "track",

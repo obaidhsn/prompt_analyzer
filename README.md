@@ -6,7 +6,7 @@
 
 **One decorator. Zero config. No Docker, no cloud, no npm.**
 
-[![CI](https://github.com/obaidhsn/promptanalyzer/actions/workflows/tests.yml/badge.svg)](https://github.com/obaidhsn/promptanalyzer/actions/workflows/tests.yml)
+[![CI](https://github.com/obaidhsn/prompt_analyzer/actions/workflows/tests.yml/badge.svg)](https://github.com/obaidhsn/prompt_analyzer/actions/workflows/tests.yml)
 [![PyPI](https://img.shields.io/pypi/v/promptanalyzer.svg)](https://pypi.org/project/promptanalyzer/)
 [![Python](https://img.shields.io/pypi/pyversions/promptanalyzer.svg)](https://pypi.org/project/promptanalyzer/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)

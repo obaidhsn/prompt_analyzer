@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "promptanalyzer"
-version = "0.1.0"
+version = "0.1.1"
 description = "Local-first LLM observability & prompt versioning. Git for prompts — one decorator, zero config."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -62,11 +62,11 @@ all = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/obaidhsn/promptanalyzer"
-Documentation = "https://github.com/obaidhsn/promptanalyzer#readme"
-Repository = "https://github.com/obaidhsn/promptanalyzer"
-Issues = "https://github.com/obaidhsn/promptanalyzer/issues"
-Changelog = "https://github.com/obaidhsn/promptanalyzer/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/obaidhsn/prompt_analyzer"
+Documentation = "https://github.com/obaidhsn/prompt_analyzer#readme"
+Repository = "https://github.com/obaidhsn/prompt_analyzer"
+Issues = "https://github.com/obaidhsn/prompt_analyzer/issues"
+Changelog = "https://github.com/obaidhsn/prompt_analyzer/blob/main/CHANGELOG.md"
 
 [project.scripts]
 promptanalyzer = "promptanalyzer.cli:main"

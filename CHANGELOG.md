@@ -6,6 +6,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-08-30
+
 ### Added
 - **Automatic client instrumentation** for OpenAI and Anthropic: `@track` now
   captures the real request (system/user prompts, model) and response (text,
@@ -34,5 +36,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (and legacy `PROMPTLOG_*`) support.
 - Fail-safe design: logging failures never crash the host application.
 
-[Unreleased]: https://github.com/promptanalyzer/promptanalyzer/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/promptanalyzer/promptanalyzer/releases/tag/v0.1.0
+[Unreleased]: https://github.com/obaidhsn/prompt_analyzer/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/obaidhsn/prompt_analyzer/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/obaidhsn/prompt_analyzer/releases/tag/v0.1.0

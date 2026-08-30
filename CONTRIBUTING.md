@@ -5,7 +5,7 @@ Thanks for your interest in improving PromptAnalyzer! 🎉
 ## Getting started
 
 ```bash
-git clone https://github.com/obaidhsn/promptanalyzer
+git clone https://github.com/obaidhsn/prompt_analyzer
 cd promptanalyzer
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
