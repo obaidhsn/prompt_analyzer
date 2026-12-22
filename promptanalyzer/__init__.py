@@ -8,20 +8,38 @@ Git for prompts. Add one decorator, run your app, open the dashboard:
     def ask(message):
         return client.chat.completions.create(...)
 
+Agents & multi-step pipelines are traced as span trees — every LLM call, tool,
+retriever and sub-agent. For frameworks, one call wires up everything installed::
+
+    import promptanalyzer
+    promptanalyzer.init(project="my-agent")   # LangChain/LangGraph, OpenAI Agents, OTel, SDKs
+
 Then run ``promptanalyzer dashboard`` and open http://localhost:4001.
 """
 
 from __future__ import annotations
 
 from .config import Config, get_config, reset_config
+from .instrument import autolog
+from .integrations import init
 from .pricing import estimate_cost, register_price
 from .storage import shutdown_writer
+from .tracing import SpanKind, current_span, current_trace_id, log_span, span, trace, wrap_context
 from .tracker import track
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "track",
+    "span",
+    "trace",
+    "init",
+    "autolog",
+    "current_span",
+    "current_trace_id",
+    "log_span",
+    "wrap_context",
+    "SpanKind",
     "get_config",
     "reset_config",
     "Config",

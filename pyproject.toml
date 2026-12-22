@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "promptanalyzer"
-version = "0.1.1"
+version = "0.2.0"
 description = "Local-first LLM observability & prompt versioning. Git for prompts — one decorator, zero config."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,6 +13,7 @@ authors = [{ name = "Syed Obaidullah Hassan Chishti" }]
 keywords = [
     "llm", "observability", "prompt", "versioning", "openai", "anthropic",
     "tracing", "logging", "monitoring", "ai", "gpt", "claude",
+    "agents", "langchain", "langgraph", "crewai", "opentelemetry",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -51,6 +52,10 @@ dev = [
     "uvicorn>=0.27",
     "jinja2>=3.1",
     "python-multipart>=0.0.9",
+    # framework bridges (exercised by tests/test_tracing.py)
+    "langchain-core>=0.3",
+    "openai-agents>=0.2",
+    "opentelemetry-sdk>=1.25",
 ]
 all = [
     "fastapi>=0.110",

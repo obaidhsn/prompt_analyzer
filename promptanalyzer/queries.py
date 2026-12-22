@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from .models import Project, PromptVersion, Run
@@ -27,6 +27,8 @@ __all__ = [
     "get_run",
     "distinct_models",
     "distinct_providers",
+    "list_traces",
+    "get_trace",
 ]
 
 
@@ -61,7 +63,14 @@ def overview_stats(session: Session) -> dict[str, Any]:
     total_cost = session.scalar(select(func.coalesce(func.sum(Run.cost), 0.0))) or 0.0
     avg_latency = session.scalar(select(func.avg(Run.latency_ms)))
     error_count = session.scalar(select(func.count(Run.id)).where(Run.error.is_not(None))) or 0
+    total_traces = (
+        session.scalar(
+            select(func.count(func.distinct(Run.trace_id))).where(Run.trace_id.is_not(None))
+        )
+        or 0
+    )
     return {
+        "total_traces": int(total_traces),
         "total_projects": total_projects,
         "total_versions": total_versions,
         "total_runs": total_runs,
@@ -207,6 +216,8 @@ def list_runs(
     date_from: datetime | None = None,
     date_to: datetime | None = None,
     tag: str | None = None,
+    kind: str | None = None,
+    trace_id: str | None = None,
 ) -> Page:
     """List runs with pagination and the full set of dashboard filters."""
     conditions = []
@@ -222,6 +233,10 @@ def list_runs(
         conditions.append(Run.created_at >= date_from)
     if date_to is not None:
         conditions.append(Run.created_at <= date_to)
+    if kind:
+        conditions.append(Run.kind == kind)
+    if trace_id:
+        conditions.append(Run.trace_id == trace_id)
     if tag:
         conditions.append(cast(Run.tags, String).like(f'%"{tag}"%'))
     if search:
@@ -266,3 +281,143 @@ def distinct_providers(session: Session) -> list[str]:
         select(Run.provider).where(Run.provider.is_not(None)).distinct().order_by(Run.provider)
     )
     return [r for r in rows if r]
+
+
+def list_traces(
+    session: Session,
+    *,
+    page: int = 1,
+    page_size: int = 25,
+    project_id: int | None = None,
+    search: str | None = None,
+) -> Page:
+    """List traces (root spans) with whole-trace rollups of spans, tokens and cost."""
+    agg = (
+        select(
+            Run.trace_id.label("trace_id"),
+            func.count(Run.id).label("spans"),
+            func.sum(case((Run.kind == "llm", 1), else_=0)).label("llm_calls"),
+            func.sum(case((Run.kind == "tool", 1), else_=0)).label("tool_calls"),
+            func.coalesce(func.sum(Run.total_tokens), 0).label("tokens"),
+            func.coalesce(func.sum(Run.cost), 0.0).label("cost"),
+            func.sum(case((Run.error.is_not(None), 1), else_=0)).label("errors"),
+        )
+        .where(Run.trace_id.is_not(None))
+        .group_by(Run.trace_id)
+        .subquery()
+    )
+    conditions: list[Any] = [Run.trace_id.is_not(None), Run.parent_span_id.is_(None)]
+    if project_id is not None:
+        conditions.append(Run.project_id == project_id)
+    if search:
+        like = f"%{search}%"
+        conditions.append(
+            or_(Run.span_name.like(like), Run.user_input.like(like), Run.response.like(like))
+        )
+    base = (
+        select(
+            Run,
+            agg.c.spans,
+            agg.c.llm_calls,
+            agg.c.tool_calls,
+            agg.c.tokens,
+            agg.c.cost,
+            agg.c.errors,
+        )
+        .join(agg, agg.c.trace_id == Run.trace_id)
+        .where(*conditions)
+    )
+    total = session.scalar(select(func.count()).select_from(base.order_by(None).subquery())) or 0
+    page = max(1, page)
+    rows = session.execute(
+        base.order_by(Run.created_at.desc(), Run.id.desc())
+        .limit(page_size)
+        .offset((page - 1) * page_size)
+    ).all()
+    items = [
+        {
+            "root": r[0],
+            "spans": int(r[1] or 0),
+            "llm_calls": int(r[2] or 0),
+            "tool_calls": int(r[3] or 0),
+            "tokens": int(r[4] or 0),
+            "cost": float(r[5] or 0.0),
+            "errors": int(r[6] or 0),
+        }
+        for r in rows
+    ]
+    return Page(items=items, total=int(total), page=page, page_size=page_size)
+
+
+def get_trace(session: Session, trace_id: str) -> dict[str, Any] | None:
+    """Return every span of a trace as a tree, with timings and subtree rollups."""
+    spans = list(
+        session.scalars(
+            select(Run).where(Run.trace_id == trace_id).order_by(Run.started_at, Run.id)
+        )
+    )
+    if not spans:
+        return None
+    by_id: dict[str, dict[str, Any]] = {}
+    for r in spans:
+        start = r.started_at or r.created_at
+        by_id[r.span_id or f"run-{r.id}"] = {"run": r, "start": start, "children": []}
+    roots: list[dict[str, Any]] = []
+    for node in by_id.values():
+        parent = node["run"].parent_span_id
+        if parent and parent in by_id and parent != node["run"].span_id:
+            by_id[parent]["children"].append(node)
+        else:
+            roots.append(node)  # true root, or parent not (yet) recorded
+
+    t0 = min(n["start"] for n in by_id.values())
+    t_end = max(
+        n["start"] + timedelta(milliseconds=n["run"].latency_ms or 0) for n in by_id.values()
+    )
+    total_ms = max((t_end - t0).total_seconds() * 1000.0, 0.001)
+
+    flat: list[dict[str, Any]] = []
+
+    def walk(node: dict[str, Any], depth: int) -> tuple[int, float]:
+        run = node["run"]
+        node["children"].sort(key=lambda n: (n["start"], n["run"].id))
+        offset = (node["start"] - t0).total_seconds() * 1000.0
+        entry = {
+            "run": run,
+            "depth": depth,
+            "offset_ms": offset,
+            "left_pct": round(offset / total_ms * 100, 3),
+            "width_pct": round(max((run.latency_ms or 0) / total_ms * 100, 0.4), 3),
+            "child_count": len(node["children"]),
+        }
+        flat.append(entry)
+        tokens, cost = run.total_tokens or 0, run.cost or 0.0
+        for child in node["children"]:
+            t, c = walk(child, depth + 1)
+            tokens += t
+            cost += c
+        entry["subtree_tokens"] = tokens
+        entry["subtree_cost"] = cost
+        return tokens, cost
+
+    roots.sort(key=lambda n: (n["start"], n["run"].id))
+    total_tokens, total_cost = 0, 0.0
+    for root in roots:
+        t, c = walk(root, 0)
+        total_tokens += t
+        total_cost += c
+    root_run = roots[0]["run"]
+    return {
+        "trace_id": trace_id,
+        "root": root_run,
+        "spans": flat,
+        "span_count": len(spans),
+        "llm_calls": sum(1 for r in spans if r.kind == "llm"),
+        "tool_calls": sum(1 for r in spans if r.kind == "tool"),
+        "errors": sum(1 for r in spans if r.error),
+        "total_tokens": total_tokens,
+        "total_cost": total_cost,
+        "duration_ms": total_ms,
+        "started_at": t0,
+        "project_id": root_run.project_id,
+    }

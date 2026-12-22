@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Trace · PromptAnalyzer{% endblock %}
+{% block heading %}Trace <span class="mono muted" style="font-size:12px">{{ trace.trace_id }}</span>{% endblock %}
+{% block content %}
+<div class="btn-row">
+  <a class="btn sm" href="/traces">← Traces</a>
+  <span class="badge">{{ project }}</span>
+  {% if trace.errors %}<span class="badge err">{{ trace.errors }} error{{ 's' if trace.errors > 1 }}</span>{% else %}<span class="badge ok">ok</span>{% endif %}
+  <a class="btn sm" href="/api/traces/{{ trace.trace_id }}">⤓ JSON</a>
+  <span class="muted">{{ trace.started_at|dt('%Y-%m-%d %H:%M:%S') }}</span>
+</div>
+
+<div class="grid cols-6 trace-stats" style="margin-top:16px">
+  <div class="card stat"><span class="label">Duration</span><span class="value">{{ trace.duration_ms|ms }}</span></div>
+  <div class="card stat"><span class="label">Spans</span><span class="value">{{ trace.span_count }}</span></div>
+  <div class="card stat"><span class="label">LLM calls</span><span class="value">{{ trace.llm_calls }}</span></div>
+  <div class="card stat"><span class="label">Tool calls</span><span class="value">{{ trace.tool_calls }}</span></div>
+  <div class="card stat"><span class="label">Tokens</span><span class="value">{{ trace.total_tokens|num }}</span></div>
+  <div class="card stat"><span class="label">Cost</span><span class="value">{{ trace.total_cost|money }}</span></div>
+</div>
+
+<div class="trace-layout">
+  <div class="tree">
+    {% for s in spans %}
+    <a class="tree-row {{ 'sel' if s.id == selected.id }}" href="?span={{ s.id }}">
+      <span class="nm" style="padding-left: {{ s.depth * 16 }}px">
+        <span class="badge kind-{{ s.kind or 'llm' }}">{{ s.kind or 'llm' }}</span>
+        <span class="t">{{ s.span_name or s.function_name or s.model or 'span' }}</span>
+        {% if s.error %}<span class="err">●</span>{% endif %}
+        <span class="meta">{{ s.latency_ms|ms }}{% if s.total_tokens %} · {{ s.total_tokens|num }} tok{% elif s.child_count and s.subtree_tokens %} · Σ {{ s.subtree_tokens|num }} tok{% endif %}</span>
+      </span>
+      <span class="bar-track"><span class="bar kind-{{ s.kind or 'llm' }} {{ 'err' if s.error }}" style="left: {{ s.left_pct }}%; width: {{ s.width_pct }}%"></span></span>
+    </a>
+    {% endfor %}
+  </div>
+
+  <div class="span-panel">
+    {% set run = selected %}
+    <div class="card">
+      <div class="flex between">
+        <div class="btn-row">
+          <span class="badge kind-{{ run.kind or 'llm' }}">{{ run.kind or 'llm' }}</span>
+          <b>{{ run.span_name or run.function_name or 'span' }}</b>
+        </div>
+        <a class="btn sm" href="/runs/{{ run.id }}">Open run →</a>
+      </div>
+      <div class="kv" style="margin-top:12px">
+        {% if run.model %}<span class="k">Model</span><span class="mono">{% if run.provider %}<span class="badge provider">{{ run.provider }}</span> {% endif %}{{ run.model }}</span>{% endif %}
+        <span class="k">Latency</span><span>{{ run.latency_ms|ms }} <span class="muted">(+{{ run.offset_ms|ms }} from start)</span></span>
+        {% if run.total_tokens %}<span class="k">Tokens</span><span>{{ run.total_tokens|num }} <span class="muted">({{ run.input_tokens|num }} in · {{ run.output_tokens|num }} out)</span></span>{% endif %}
+        {% if run.cost %}<span class="k">Cost</span><span>{{ run.cost|money }}</span>{% endif %}
+        {% if run.child_count %}<span class="k">Subtree</span><span>{{ run.subtree_tokens|num }} tokens · {{ run.subtree_cost|money }}</span>{% endif %}
+        {% if run.prompt_version_id %}<span class="k">Prompt</span><span><a class="pill-v" href="/versions/{{ run.prompt_version_id }}">view prompt version</a></span>{% endif %}
+      </div>
+    </div>
+    {% include "partials/span_body.html" %}
+    {% if run.metadata_rest %}
+    <div class="block-label">Metadata</div>
+    <div class="card"><pre class="json">{{ run.metadata_rest|pretty }}</pre></div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

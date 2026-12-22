@@ -14,23 +14,27 @@ from __future__ import annotations
 
 import functools
 import inspect
-import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
 from .adapters import Adapter, GenericAdapter, detect_adapter, get_adapter
 from .config import get_config
-from .instrument import CallCapture, capture_context, install_all
+from .instrument import install_all
 from .logging_utils import debug
 from .normalize import NormalizedRecord
-from .pricing import estimate_cost
-from .storage import RunPayload, enqueue_run
+from .tracing import (
+    Span,
+    SpanKind,
+    _current,
+    _safe_reset,
+    bound_arguments,
+    finish_span,
+    start_span,
+)
 
 __all__ = ["track"]
 
 F = TypeVar("F", bound=Callable[..., Any])
-
-_MAX_FIELD_CHARS = 100_000  # guardrail against pathologically large payloads
 
 
 def track(
@@ -40,18 +44,27 @@ def track(
     metadata: dict[str, Any] | None = None,
     provider: str | None = None,
     project: str | None = None,
+    kind: str | None = None,
     system: Callable[[tuple[Any, ...], dict[str, Any]], Any] | None = None,
     user: Callable[[tuple[Any, ...], dict[str, Any]], Any] | None = None,
     response: Callable[[Any], Any] | None = None,
     model: Callable[[tuple[Any, ...], dict[str, Any], Any], Any] | None = None,
 ) -> Callable[[F], F]:
-    """Decorate an LLM-calling function to capture prompts, responses and metrics.
+    """Decorate an LLM-calling function — or a whole agent — to capture it.
+
+    * A function that makes **one** LLM call is stored as a single run (prompt,
+      response, model, tokens, cost, prompt version) — exactly as before.
+    * A function that makes **several** LLM calls, calls tools, or calls other
+      tracked/spanned functions (an agent loop, a chain, a graph) becomes a
+      **trace**: this function is the parent span and every LLM call, tool and
+      sub-agent is a child span, viewable as a tree in the dashboard.
 
     Parameters
     ----------
     name:
         Project name this function's runs are grouped under. Falls back to the
         ``PROMPTANALYZER_PROJECT`` environment variable, then ``"default"``.
+        Nested tracked functions inherit the outer project unless given one.
     tags, metadata:
         Free-form labels and structured metadata stored with every run.
     provider:
@@ -59,6 +72,9 @@ def track(
         is auto-detected from the return value.
     project:
         Explicit project name; takes precedence over ``name``.
+    kind:
+        Span kind when this function has children (default ``"agent"``),
+        e.g. ``"chain"``, ``"tool"``, ``"retriever"``.
     system, user, response, model:
         Optional extractor callables enabling the generic adapter for custom
         libraries. Any provided extractor activates the generic adapter.
@@ -68,6 +84,7 @@ def track(
 
     def decorator(func: F) -> F:
         resolved_name = project or name
+        func_name = getattr(func, "__name__", None)
         try:
             signature = inspect.signature(func)
         except (TypeError, ValueError):  # builtins / C functions
@@ -98,89 +115,79 @@ def track(
             except TypeError:
                 return kwargs
 
-        def _effective_inputs(
-            args: tuple[Any, ...],
-            kwargs: dict[str, Any],
-            result: Any,
-            capture: CallCapture | None,
-        ) -> tuple[tuple[Any, ...], dict[str, Any], Any, str | None]:
-            """Pick the best source of truth: an intercepted client call, else args.
-
-            Custom extractors always operate on the decorated function itself.
-            Otherwise, if the client was auto-instrumented and recorded a real
-            request/response, use that — it carries the messages, model and usage
-            even when the function returns just the answer text.
-            """
-            if not custom_extractors and capture is not None and capture.last is not None:
-                call = capture.last
-                return (), dict(call.request), call.result, call.provider
-            return args, _bound_kwargs(args, kwargs), result, None
-
-        def _build_payload(
-            args: tuple[Any, ...],
-            kwargs: dict[str, Any],
-            result: Any,
-            latency_ms: float,
-            error: BaseException | None,
-            capture: CallCapture | None,
-        ) -> RunPayload:
-            cfg = get_config()
-            eff_args, eff_kwargs, eff_result, provider_hint = _effective_inputs(
-                args, kwargs, result, capture
-            )
+        def _extract_direct(
+            args: tuple[Any, ...], kwargs: dict[str, Any], result: Any
+        ) -> NormalizedRecord:
+            """Extract from the decorated function's own arguments / return value."""
             record = NormalizedRecord()
+            eff_kwargs = _bound_kwargs(args, kwargs)
             try:
-                if provider_hint and not provider and not custom_extractors:
-                    adapter = get_adapter(provider_hint) or _resolve_adapter(
-                        eff_args, eff_kwargs, eff_result
-                    )
-                else:
-                    adapter = _resolve_adapter(eff_args, eff_kwargs, eff_result)
-                call_rec = adapter.from_call(eff_args, eff_kwargs)
-                record.merge(call_rec)
-                if eff_result is not None:
-                    resp_rec = adapter.from_response(eff_result)
-                    record.merge(resp_rec)
+                adapter = _resolve_adapter(args, eff_kwargs, result)
+                record.merge(adapter.from_call(args, eff_kwargs))
+                if result is not None:
+                    record.merge(adapter.from_response(result))
             except Exception as exc:  # extraction must never break tracking
                 debug("adapter extraction failed: %s", exc)
-            record.finalize()
+            return record
 
-            if record.cost is None and cfg.log_cost:
-                record.cost = estimate_cost(record.model, record.input_tokens, record.output_tokens)
+        def _named_inputs(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+            if signature is None:
+                return bound_arguments(func, args, kwargs)
+            try:
+                data = dict(signature.bind_partial(*args, **kwargs).arguments)
+            except TypeError:
+                return {"args": list(args), **kwargs}
+            data.pop("self", None)
+            data.pop("cls", None)
+            return next(iter(data.values())) if len(data) == 1 else data
 
-            return RunPayload(
-                project=(resolved_name or cfg.project),
-                function_name=getattr(func, "__name__", None),
-                provider=record.provider,
-                model=record.model,
-                system_prompt=_clip(record.system_prompt),
-                user_input=_clip(record.user_prompt),
-                response=_clip(record.response),
-                latency_ms=round(latency_ms, 3),
-                input_tokens=record.input_tokens,
-                output_tokens=record.output_tokens,
-                total_tokens=record.total_tokens,
-                cost=record.cost,
-                tags=tags,
-                metadata={**(metadata or {}), **record.metadata} or None,
-                error=_format_error(error),
-                env=cfg.env,
-            )
+        def _open(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Span | None:
+            if not get_config().enabled:
+                return None
+            try:
+                install_all()
+                sp = start_span(
+                    func_name,
+                    kind=kind or SpanKind.AGENT,
+                    project=resolved_name,
+                    tags=tags,
+                    metadata=metadata,
+                    function_name=func_name,
+                    merge_single_llm=True,
+                )
+                if sp.project is None:
+                    sp.project = get_config().project
+                return sp
+            except Exception as exc:
+                debug("tracking failed to start: %s", exc)
+                return None
 
-        def _log(
+        def _close(
+            sp: Span | None,
             args: tuple[Any, ...],
             kwargs: dict[str, Any],
             result: Any,
-            start: float,
             error: BaseException | None,
-            capture: CallCapture | None,
         ) -> None:
-            if not get_config().enabled:
+            if sp is None:
                 return
             try:
-                latency_ms = (time.perf_counter() - start) * 1000.0
-                payload = _build_payload(args, kwargs, result, latency_ms, error, capture)
-                enqueue_run(payload)
+                has_llm_child = bool(sp._llm_children)
+                has_children = has_llm_child or sp._other_children > 0
+                if custom_extractors:
+                    sp.set_llm(_extract_direct(args, kwargs, result))
+                elif not has_children:
+                    # No intercepted calls: the function returns/receives the
+                    # LLM objects itself (or wraps an un-instrumented library).
+                    # Parsed on the writer thread to keep the hot path cheap.
+                    sp.defer_llm(lambda: _extract_direct(args, kwargs, result))
+                if not has_children or (custom_extractors and not sp._other_children):
+                    sp.kind = SpanKind.LLM if kind is None else kind
+                will_merge = len(sp._llm_children) == 1 and sp._other_children == 0
+                if has_children and not will_merge:
+                    sp.set_input(_named_inputs(args, kwargs))
+                    sp.set_output(result)
+                finish_span(sp, error)
             except Exception as exc:  # final safety net
                 debug("tracking failed: %s", exc)
 
@@ -188,54 +195,52 @@ def track(
 
             @functools.wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
-                install_all()
-                start = time.perf_counter()
+                sp = _open(args, kwargs)
+                token = _current.set(sp) if sp is not None else None
                 error: BaseException | None = None
                 result: Any = None
-                with capture_context() as capture:
-                    try:
-                        result = await func(*args, **kwargs)
-                        return result
-                    except BaseException as exc:  # noqa: BLE001 — re-raised below
-                        error = exc
-                        raise
-                    finally:
-                        _log(args, kwargs, result, start, error, capture)
-
-            return async_wrapper  # type: ignore[return-value]
-
-        @functools.wraps(func)
-        def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
-            install_all()
-            start = time.perf_counter()
-            error: BaseException | None = None
-            result: Any = None
-            with capture_context() as capture:
                 try:
-                    result = func(*args, **kwargs)
+                    result = await func(*args, **kwargs)
                     return result
                 except BaseException as exc:  # noqa: BLE001 — re-raised below
                     error = exc
                     raise
                 finally:
-                    _log(args, kwargs, result, start, error, capture)
+                    if token is not None:
+                        _safe_reset(token, sp.parent if sp else None)
+                    _close(sp, args, kwargs, result, error)
+
+            return async_wrapper  # type: ignore[return-value]
+
+        if inspect.isgeneratorfunction(func) or inspect.isasyncgenfunction(func):
+            from .tracing import span as _span_cls
+
+            wrapped = _span_cls(
+                func_name,
+                kind=kind or SpanKind.AGENT,
+                project=resolved_name,
+                tags=tags,
+                metadata=metadata,
+            )(func)
+            return wrapped  # type: ignore[return-value]
+
+        @functools.wraps(func)
+        def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
+            sp = _open(args, kwargs)
+            token = _current.set(sp) if sp is not None else None
+            error: BaseException | None = None
+            result: Any = None
+            try:
+                result = func(*args, **kwargs)
+                return result
+            except BaseException as exc:  # noqa: BLE001 — re-raised below
+                error = exc
+                raise
+            finally:
+                if token is not None:
+                    _safe_reset(token, sp.parent if sp else None)
+                _close(sp, args, kwargs, result, error)
 
         return sync_wrapper  # type: ignore[return-value]
 
     return decorator
-
-
-def _clip(text: str | None) -> str | None:
-    if text is None:
-        return None
-    if not isinstance(text, str):
-        text = str(text)
-    if len(text) > _MAX_FIELD_CHARS:
-        return text[:_MAX_FIELD_CHARS] + "…[truncated]"
-    return text
-
-
-def _format_error(error: BaseException | None) -> str | None:
-    if error is None:
-        return None
-    return f"{type(error).__name__}: {error}"

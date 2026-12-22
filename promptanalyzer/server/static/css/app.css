@@ -191,3 +191,31 @@ td.diff_header { color: var(--faint); }
 .flex { display: flex; align-items: center; gap: 12px; }
 .between { justify-content: space-between; }
 canvas { max-width: 100%; }
+
+/* ---- Traces ---------------------------------------------------------- */
+.badge.kind-agent { color: #d2a8ff; border-color: rgba(210,168,255,.35); }
+.badge.kind-llm { color: var(--brand); border-color: rgba(109,139,255,.35); }
+.badge.kind-tool { color: #f2cc60; border-color: rgba(242,204,96,.35); }
+.badge.kind-retriever, .badge.kind-embedding { color: #56d4dd; border-color: rgba(86,212,221,.35); }
+.badge.kind-chain, .badge.kind-function { color: var(--muted); }
+.badge.kind-handoff, .badge.kind-guardrail { color: #ff9bce; border-color: rgba(255,155,206,.35); }
+.trace-stats .stat .value { font-size: 20px; white-space: nowrap; }
+.trace-layout { display: grid; grid-template-columns: minmax(380px, 1.1fr) 1fr; gap: 16px; margin-top: 16px; align-items: start; }
+.tree { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.tree-row { display: grid; grid-template-columns: minmax(0, 1fr) 26%; gap: 10px; align-items: center;
+  padding: 7px 12px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text); }
+.tree-row:last-child { border-bottom: 0; }
+.tree-row:hover { background: var(--panel); text-decoration: none; }
+.tree-row.sel { background: var(--panel-2); }
+.tree-row .nm { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.tree-row .nm .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 48px; }
+.tree-row .nm .badge { flex-shrink: 0; }
+.tree-row .nm .err { color: var(--red); }
+.bar-track { position: relative; height: 8px; background: var(--bg-soft); border-radius: 4px; }
+.bar { position: absolute; top: 0; height: 8px; border-radius: 4px; background: var(--muted); min-width: 2px; }
+.bar.kind-llm { background: var(--brand); } .bar.kind-agent { background: #d2a8ff; }
+.bar.kind-tool { background: #f2cc60; } .bar.kind-retriever, .bar.kind-embedding { background: #56d4dd; }
+.bar.err { background: var(--red); }
+.tree-row .meta { font-size: 11px; color: var(--faint); white-space: nowrap; margin-left: auto; padding-left: 6px; }
+.span-panel { position: sticky; top: 16px; }
+pre.json { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 12px; margin: 0; }

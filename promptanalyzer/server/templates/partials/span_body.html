@@ -1,0 +1,33 @@
+{# Shared body for a run / span: prompts, messages, tool calls, I/O, metadata. #}
+{% if run.error %}
+<div class="block-label">Error</div>
+<div class="prompt-box" style="border-color:#f85149;color:#ffa198">{{ run.error }}</div>
+{% endif %}
+
+{% if run.system_prompt %}
+<div class="block-label">System prompt</div>
+<div class="prompt-box msg system">{{ run.system_prompt }}</div>
+{% endif %}
+
+{% if run.messages %}
+<details class="card" style="margin-top:12px">
+  <summary class="muted">Conversation sent to the model ({{ run.messages|length }} messages)</summary>
+  {% for m in run.messages %}
+  <div class="msg {{ m.role if m.role in ['system','user','assistant'] else '' }}">
+    <div class="muted" style="font-size:11px">{{ m.role or m.type or 'item' }}</div>
+    {% if m.content is string %}<div class="prompt-box">{{ m.content }}</div>{% else %}<pre class="json">{{ m|pretty }}</pre>{% endif %}
+  </div>
+  {% endfor %}
+</details>
+{% endif %}
+
+<div class="block-label">{{ 'User message' if run.kind in [None, 'llm'] else 'Input' }}</div>
+<div class="prompt-box msg user">{{ run.user_input or '—' }}</div>
+
+<div class="block-label">{{ 'Assistant response' if run.kind in [None, 'llm'] else 'Output' }}</div>
+<div class="prompt-box msg assistant">{{ run.response or '—' }}</div>
+
+{% if run.tool_calls %}
+<div class="block-label">Tool calls requested</div>
+<div class="card"><pre class="json">{{ run.tool_calls|pretty }}</pre></div>
+{% endif %}

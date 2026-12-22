@@ -1,14 +1,54 @@
 name: Publish
 
+# Releases are automatic: bump `version` in pyproject.toml (and
+# promptanalyzer/__init__.py) in a PR. When it merges to main and no `v<version>`
+# tag exists yet, this workflow runs the test suite, publishes to PyPI, then tags
+# the commit and creates the GitHub Release with the matching CHANGELOG section.
+# Publishing a GitHub Release by hand still works too.
+
 on:
+  push:
+    branches: [main]
+    paths: [pyproject.toml]
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      should_publish: ${{ steps.version.outputs.should_publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine version and whether it is new
+        id: version
+        run: |
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          elif git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "v$version already tagged; nothing to release."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build-and-publish:
+    needs: check
+    if: needs.check.outputs.should_publish == 'true'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -20,15 +60,54 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Verify package version matches pyproject
+        run: |
+          pkg=$(grep -Po '__version__ = "\K[^"]+' promptanalyzer/__init__.py)
+          test "$pkg" = "${{ needs.check.outputs.version }}" || {
+            echo "::error::__init__.__version__ ($pkg) != pyproject version (${{ needs.check.outputs.version }})"; exit 1; }
+
+      - name: Test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pytest -q
+
       - name: Build
         run: |
-          python -m pip install --upgrade pip build
+          rm -rf dist
+          pip install build
           python -m build
 
       - name: Check artifacts
         run: |
-          python -m pip install twine
+          pip install twine
           twine check dist/*
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: [check, build-and-publish]
+    if: needs.check.outputs.should_publish == 'true' && github.event_name != 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract release notes from CHANGELOG
+        run: |
+          v="${{ needs.check.outputs.version }}"
+          awk -v v="$v" '
+            $0 ~ "^## \\[" v "\\]" {grab=1; next}
+            grab && /^## \[/ {exit}
+            grab {print}
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Release v$v" > notes.md
+
+      - name: Tag and create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="v${{ needs.check.outputs.version }}"
+          gh release create "$v" --target "$GITHUB_SHA" --title "$v" --notes-file notes.md
