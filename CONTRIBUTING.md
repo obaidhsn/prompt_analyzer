@@ -52,6 +52,17 @@ user's application.** When contributing, keep these in mind:
 - Update `CHANGELOG.md` under "Unreleased".
 - Describe the motivation and any trade-offs in the PR body.
 
+## Releasing
+
+Releases are automated by `.github/workflows/publish.yml`:
+
+1. In a PR, bump `version` in `pyproject.toml` **and** `__version__` in
+   `promptanalyzer/__init__.py`, and move the "Unreleased" changelog entries
+   under a new `## [x.y.z] - YYYY-MM-DD` heading.
+2. Merge to `main`. If `vx.y.z` isn't tagged yet, the workflow runs the tests,
+   publishes to PyPI (trusted publishing) and creates the `vx.y.z` GitHub
+   Release with that changelog section as its notes.
+
 ## Reporting bugs / requesting features
 
 Open an issue using the templates in `.github/ISSUE_TEMPLATE/`. Include your
