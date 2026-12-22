@@ -66,12 +66,12 @@ def test_track_records_errors_and_reraises():
 
 def test_tracking_failure_does_not_break_function(monkeypatch):
     # Force enqueue to blow up; the wrapped function must still return.
-    import promptanalyzer.tracker as tracker
+    import promptanalyzer.tracing as tracing
 
     def boom(_payload):
         raise RuntimeError("db exploded")
 
-    monkeypatch.setattr(tracker, "enqueue_run", boom)
+    monkeypatch.setattr(tracing, "enqueue_run", boom)
 
     @track("resilient")
     def chat():

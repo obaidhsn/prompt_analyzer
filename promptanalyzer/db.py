@@ -62,10 +62,41 @@ def get_engine(config: Config | None = None) -> Engine:
         if is_sqlite:
             _configure_sqlite(engine)
         Base.metadata.create_all(engine)
+        _add_missing_columns(engine)
         _engine = engine
         _SessionFactory = sessionmaker(bind=engine, expire_on_commit=False, future=True)
         debug("initialised engine for %s", url)
         return _engine
+
+
+def _add_missing_columns(engine: Engine) -> None:
+    """Additive auto-upgrade for databases created by older versions.
+
+    ``create_all`` never alters existing tables, so columns introduced later
+    (e.g. the tracing columns) are added here with plain ``ALTER TABLE ADD``.
+    Only nullable columns are ever added, so this is always safe.
+    """
+    try:
+        from sqlalchemy import inspect, text
+
+        insp = inspect(engine)
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            existing = {c["name"] for c in insp.get_columns(table.name)}
+            missing = [c for c in table.columns if c.name not in existing and c.nullable]
+            if not missing:
+                continue
+            with engine.begin() as conn:
+                for col in missing:
+                    ddl = col.type.compile(dialect=engine.dialect)
+                    conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{col.name}" {ddl}'))
+                for index in table.indexes:
+                    if any(c in missing for c in index.columns):
+                        index.create(conn, checkfirst=True)
+            debug("added columns %s to %s", [c.name for c in missing], table.name)
+    except Exception as exc:  # never block startup on an upgrade problem
+        debug("column auto-upgrade skipped: %s", exc)
 
 
 def SessionLocal() -> Session:

@@ -72,6 +72,8 @@ class Run(Base):
         Index("ix_runs_model", "model"),
         Index("ix_runs_provider", "provider"),
         Index("ix_runs_prompt_version", "prompt_version_id"),
+        Index("ix_runs_trace", "trace_id"),
+        Index("ix_runs_parent_span", "parent_span_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -83,6 +85,15 @@ class Run(Base):
     )
 
     function_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # --- Tracing: every run is a span in a trace tree (agents, tools, chains) ---
+    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    span_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    parent_span_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    span_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
     provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
