@@ -8,6 +8,7 @@ Create Date: 2026-12-22 10:00:00.000000
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -17,7 +18,7 @@ down_revision: str | None = "1adc6ae96adc"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-_COLUMNS = (
+_COLUMNS: tuple[tuple[str, sa.types.TypeEngine[Any]], ...] = (
     ("trace_id", sa.String(length=64)),
     ("span_id", sa.String(length=64)),
     ("parent_span_id", sa.String(length=64)),
@@ -33,7 +34,7 @@ def upgrade() -> None:
     with op.batch_alter_table("runs", schema=None) as batch_op:
         for name, type_ in _COLUMNS:
             if name not in existing:  # may already exist via runtime auto-upgrade
-                batch_op.add_column(sa.Column(name, type_, nullable=True))
+                batch_op.add_column(sa.Column[Any](name, type_, nullable=True))
     indexes = {i["name"] for i in sa.inspect(bind).get_indexes("runs")}
     with op.batch_alter_table("runs", schema=None) as batch_op:
         if "ix_runs_trace" not in indexes:

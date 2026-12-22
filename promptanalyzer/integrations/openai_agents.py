@@ -245,5 +245,5 @@ def instrument_openai_agents(project: str | None = None) -> PromptAnalyzerTracin
         _installed.project = project
         return _installed
     _installed = PromptAnalyzerTracingProcessor(project)
-    add_trace_processor(_installed)  # type: ignore[arg-type]
+    add_trace_processor(_installed)  # type: ignore[arg-type, unused-ignore]
     return _installed
