@@ -27,7 +27,7 @@ from .storage import shutdown_writer
 from .tracing import SpanKind, current_span, current_trace_id, log_span, span, trace, wrap_context
 from .tracker import track
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "track",
