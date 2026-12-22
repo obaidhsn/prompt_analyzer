@@ -52,6 +52,8 @@ promptanalyzer dashboard   # → http://localhost:4001
 | 🪝 **Auto-instrumentation** | Captures the real request & response from the SDK call inside your function — even if you only return the answer string. |
 | 📊 **Local dashboard** | Server-side rendered (FastAPI + HTMX + Alpine). No React, no build step. |
 | 🔍 **Search & diff** | Full-text search across prompts/responses and GitHub-style version diffs. |
+| 🕸️ **Agents & traces** | Agent loops, tool calls, retrievers, sub-agents and handoffs are captured as a span tree with a timing waterfall — streaming and async included. |
+| 🧩 **Works with every framework** | LangChain/LangGraph and OpenAI Agents SDK natively; CrewAI, LlamaIndex, Pydantic AI, Google ADK, Strands, AutoGen, DSPy… via SDK capture + OpenTelemetry. |
 | 🛟 **Never crashes your app** | Logging failures are swallowed and logged — your application keeps running. |
 
 ## 🚀 Quick start
@@ -81,6 +83,40 @@ That's it. PromptAnalyzer creates `~/.promptanalyzer/promptanalyzer.db` on first
 )
 def chatbot(message): ...
 ```
+
+### Agents & multi-step pipelines
+
+A function that makes several LLM calls, calls tools, or calls other tracked
+functions is recorded as a **trace**: a tree of spans you can explore in the
+dashboard's *Traces* page.
+
+```python
+from promptanalyzer import span, track
+
+
+@span(kind="tool")
+def search(query): ...
+
+
+@track("research-agent")
+def agent(question):
+    plan = client.chat.completions.create(...)  # → llm span
+    results = search(question)  # → tool span
+    return client.chat.completions.create(...)  # → llm span
+```
+
+Using a framework? One line wires up everything that's installed —
+LangChain/LangGraph, the OpenAI Agents SDK, OpenTelemetry (CrewAI, LlamaIndex,
+Pydantic AI, Google ADK…) and every OpenAI/Anthropic/Gemini/Mistral/Groq/Ollama/LiteLLM
+call, streaming included:
+
+```python
+import promptanalyzer
+
+promptanalyzer.init(project="my-agent")
+```
+
+See [Agents & tracing](docs/agents.md).
 
 ### Any library (generic adapter)
 

@@ -10,6 +10,7 @@ token & cost tracking, and a local dashboard. Local-first, zero-config, no cloud
 |---|---|
 | [Quickstart](quickstart.md) | Install, add `@track`, open the dashboard in 60 seconds. |
 | [Configuration](configuration.md) | Every `PROMPTANALYZER_*` variable and the precedence rules. |
+| [Agents & tracing](agents.md) | Traces of agent loops, tools, sub-agents; LangChain/LangGraph, OpenAI Agents, CrewAI, LlamaIndex, OTel… |
 | [Providers & adapters](providers.md) | Supported providers and how to track any custom library. |
 | [Dashboard](dashboard.md) | A tour of every page and how the analytics are computed. |
 | [CLI](cli.md) | `init`, `dashboard`, `migrate`, `export`, `doctor`, `reset`. |

@@ -35,7 +35,11 @@ noticeably slow down the user's application.** Everything else follows from that
 | Module | Responsibility |
 |---|---|
 | `config.py` | Environment/default resolution. Dependency-light. |
-| `tracker.py` | The `@track` decorator; sync + async; the safety boundary. |
+| `tracker.py` | The `@track` decorator; sync + async; the safety boundary. Opens a span. |
+| `tracing.py` | Spans & traces: `span()`/`trace()`, context propagation, single-call merging. |
+| `instrument.py` | Patches SDK methods; every call → `llm` span; streaming proxies. |
+| `extract.py` | Provider-agnostic call extraction: tool calls, Responses API, messages. |
+| `integrations/` | LangChain/LangGraph, OpenAI Agents SDK, OpenTelemetry bridges; `init()`. |
 | `adapters/` | Provider-specific extraction → `NormalizedRecord`. Registry + auto-detection. |
 | `normalize.py` | The single normalized record every adapter produces. |
 | `hashing.py` | Prompt normalization + SHA-256 hashing for versioning. |
@@ -76,6 +80,17 @@ content-addressed model applied to system prompts.
 Composite indexes on `(project_id, created_at)`, plus `model`, `provider`, and
 `prompt_version_id`. SQLite runs in WAL mode with `busy_timeout` so the dashboard
 reads never block the writer. PostgreSQL is a drop-in via `PROMPTANALYZER_DATABASE_URL`.
+
+### Traces = spans stored as runs
+Every span (agent, llm, tool, chain, retriever…) is a `runs` row linked by
+`trace_id` / `parent_span_id`, so all existing analytics apply unchanged. Only
+`llm` spans carry tokens and cost; parents are rolled up at read time, so totals
+never double-count. A `@track` function whose only child is one LLM call is
+merged back into a single run, preserving the original one-row behaviour.
+Response parsing is deferred to the writer thread: the hot path only records
+references to the request and response objects. Framework bridges mark their
+own LLM spans as *absorbing*, so the SDK call underneath fills them in instead
+of being recorded twice.
 
 ## Extensibility (designed, not yet built)
 
