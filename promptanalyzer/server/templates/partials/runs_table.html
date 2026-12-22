@@ -9,7 +9,7 @@
       {% for r in rows %}
       <tr onclick="location.href='/runs/{{ r.id }}'">
         <td class="nowrap muted">{{ r.created_at|ago }}</td>
-        <td>{{ r.project }}</td>
+        <td>{{ r.project }}{% if r.kind and r.kind != 'llm' %} <span class="badge kind-{{ r.kind }}">{{ r.kind }}</span>{% endif %}</td>
         <td>{{ r.user_input|truncate_text(48) }}</td>
         <td class="muted">{{ r.response|truncate_text(48) }}</td>
         <td class="mono nowrap">

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import difflib
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -34,8 +34,10 @@ def create_app() -> Any:
         distinct_models,
         distinct_providers,
         get_run,
+        get_trace,
         list_projects,
         list_runs,
+        list_traces,
         list_versions,
         overview_stats,
         project_detail,
@@ -198,6 +200,84 @@ def create_app() -> Any:
             ),
         )
 
+    @app.get("/traces", response_class=HTMLResponse)
+    def traces_page(
+        request: Request, page: int = 1, q: str | None = None, project_id: int | None = None
+    ) -> Any:
+        with session_scope() as session:
+            result = list_traces(session, page=page, search=q, project_id=project_id)
+            project_map = {p["id"]: p["name"] for p in list_projects(session)}
+            rows = [
+                {
+                    **_run_row(t["root"], project_map),
+                    "trace_id": t["root"].trace_id,
+                    "name": t["root"].span_name or t["root"].function_name,
+                    "kind": t["root"].kind,
+                    "spans": t["spans"],
+                    "llm_calls": t["llm_calls"],
+                    "tool_calls": t["tool_calls"],
+                    "tokens": t["tokens"],
+                    "trace_cost": t["cost"],
+                    "errors": t["errors"],
+                }
+                for t in result.items
+            ]
+        return render(
+            "traces.html",
+            ctx(
+                request,
+                nav="traces",
+                rows=rows,
+                page=result,
+                filters={"q": q, "project_id": project_id},
+            ),
+        )
+
+    @app.get("/traces/{trace_id}", response_class=HTMLResponse)
+    def trace_page(request: Request, trace_id: str, span: int | None = None) -> Any:
+        with session_scope() as session:
+            data = get_trace(session, trace_id)
+            if data is None:
+                return _not_found(templates, request)
+            project = project_detail(session, data["project_id"])
+            pname = project.name if project else ""
+            spans = [
+                {
+                    **{k: v for k, v in s.items() if k != "run"},
+                    **_run_full(s["run"], pname),
+                }
+                for s in data["spans"]
+            ]
+            selected = next((x for x in spans if x["id"] == span), spans[0])
+            summary = {k: v for k, v in data.items() if k not in ("spans", "root")}
+        return render(
+            "trace_detail.html",
+            ctx(
+                request, nav="traces", trace=summary, spans=spans, selected=selected, project=pname
+            ),
+        )
+
+    @app.get("/api/traces/{trace_id}")
+    def api_trace(trace_id: str) -> Any:
+        with session_scope() as session:
+            data = get_trace(session, trace_id)
+            if data is None:
+                return JSONResponse({"error": "not found"}, status_code=404)
+            project = project_detail(session, data["project_id"])
+            pname = project.name if project else ""
+            spans = [
+                {
+                    **_run_full(s["run"], pname),
+                    "depth": s["depth"],
+                    "offset_ms": s["offset_ms"],
+                    "subtree_tokens": s["subtree_tokens"],
+                    "subtree_cost": s["subtree_cost"],
+                }
+                for s in data["spans"]
+            ]
+            summary = {k: v for k, v in data.items() if k not in ("spans", "root")}
+        return JSONResponse(json.loads(json.dumps({**summary, "spans": spans}, default=str)))
+
     @app.get("/runs/{run_id}", response_class=HTMLResponse)
     def run_page(request: Request, run_id: int) -> Any:
         with session_scope() as session:
@@ -282,6 +362,9 @@ def _run_row(run: Any, project_map: dict[int, str]) -> dict[str, Any]:
         "total_tokens": run.total_tokens,
         "cost": run.cost,
         "error": run.error,
+        "kind": getattr(run, "kind", None),
+        "trace_id": getattr(run, "trace_id", None),
+        "span_name": getattr(run, "span_name", None),
     }
 
 
@@ -297,6 +380,17 @@ def _run_full(run: Any, project_name: str) -> dict[str, Any]:
             "metadata": run.run_metadata,
             "env": run.env,
             "prompt_version_id": run.prompt_version_id,
+            "span_id": run.span_id,
+            "parent_span_id": run.parent_span_id,
+            "started_at": run.started_at,
+            "tool_calls": (run.run_metadata or {}).get("tool_calls"),
+            "messages": (run.run_metadata or {}).get("messages"),
+            "metadata_rest": {
+                k: v
+                for k, v in (run.run_metadata or {}).items()
+                if k not in ("tool_calls", "messages")
+            }
+            or None,
         }
     )
     return data
@@ -337,7 +431,12 @@ def _register_filters(templates: Any) -> None:
     def ago(value: datetime | None) -> str:
         if not isinstance(value, datetime):
             return ""
-        now = datetime.now(value.tzinfo) if value.tzinfo else datetime.now()
+        # Timestamps are stored in UTC (SQLite drops the tzinfo), so compare in UTC.
+        now = (
+            datetime.now(value.tzinfo)
+            if value.tzinfo
+            else datetime.now(timezone.utc).replace(tzinfo=None)
+        )
         seconds = (now - value).total_seconds()
         for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
             if seconds >= size:
@@ -361,6 +460,14 @@ def _register_filters(templates: Any) -> None:
 
     def ms(value: float | None) -> str:
         return f"{value:,.0f} ms" if value is not None else "—"
+
+    def tojson_pretty(value: Any) -> str:
+        try:
+            return json.dumps(value, indent=2, ensure_ascii=False, default=str)
+        except Exception:
+            return str(value)
+
+    templates.env.filters["pretty"] = tojson_pretty
 
     def truncate(value: str | None, length: int = 80) -> str:
         if not value:

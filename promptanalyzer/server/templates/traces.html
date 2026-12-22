@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Traces · PromptAnalyzer{% endblock %}
+{% block heading %}Traces{% endblock %}
+{% block content %}
+<form class="filters" method="get" action="/traces">
+  <input class="input" type="search" name="q" placeholder="Search traces…" value="{{ filters.q or '' }}" />
+  {% if filters.project_id %}<input type="hidden" name="project_id" value="{{ filters.project_id }}" />{% endif %}
+</form>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Time</th><th>Trace</th><th>Project</th><th>Input</th><th>Spans</th><th>LLM / tools</th>
+        <th>Duration</th><th>Tokens</th><th>Cost</th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr onclick="location.href='/traces/{{ r.trace_id }}'">
+        <td class="nowrap muted">{{ r.created_at|ago }}</td>
+        <td class="nowrap">{% if r.kind %}<span class="badge kind-{{ r.kind }}">{{ r.kind }}</span>{% endif %} {{ r.name or '—' }}</td>
+        <td>{{ r.project }}</td>
+        <td>{{ r.user_input|truncate_text(48) }}</td>
+        <td>{{ r.spans }}</td>
+        <td class="nowrap">{{ r.llm_calls }} · {{ r.tool_calls }}</td>
+        <td class="nowrap">{{ r.latency_ms|ms }}</td>
+        <td>{{ r.tokens|num }}</td>
+        <td>{% if r.errors %}<span class="badge err">{{ r.errors }} error{{ 's' if r.errors > 1 }}</span>{% else %}{{ r.trace_cost|money }}{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9" class="muted">No traces yet. Wrap an agent with <code>@track</code>, <code>trace()</code>, or call <code>promptanalyzer.init()</code>.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if page.pages > 1 %}
+<div class="pager">
+  <span>Page {{ page.page }} of {{ page.pages }} · {{ page.total|num }} traces</span>
+  {% if page.has_prev %}<a class="btn sm" href="?q={{ filters.q or '' }}&page={{ page.page - 1 }}">← Prev</a>{% endif %}
+  {% if page.has_next %}<a class="btn sm" href="?q={{ filters.q or '' }}&page={{ page.page + 1 }}">Next →</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}
